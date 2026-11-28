@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
+Security logging release: authentication failures and rate-limit refusals
+are now written to a throttled security event log (ADR 0013). No breaking
+change to configuration, the REST API, the agent wire protocol or the
+database; see Changed for two log-format notes for SIEM parsers. Still
+tested against `sds-simulator` only; **not verified on SDS200 hardware**.
+
 ### Added
 - **Security event log** (ADR 0013, NIST 800-53 AU-2/AU-3/AU-12). The
   gateway writes one structured JSON line per authentication failure or
@@ -28,6 +36,10 @@ All notable changes are recorded here. The format follows Keep a Changelog.
     keeps no copy: collect it into your SIEM and set retention and
     integrity there. These events are not in the tenant audit log and
     `/audit/verify` does not cover them.
+- Documentation site (Zensical, published to GitHub Pages by the `docs`
+  workflow, with an internal link check), including an overview for new
+  readers and a reference section summarising Uniden's public SDS200
+  remote-command and RTSP documents.
 - Metrics (on the metrics listener):
   `radio_security_events_total{reason}` (counter, every reason always
   rendered, counts suppressed events too),
@@ -53,6 +65,12 @@ All notable changes are recorded here. The format follows Keep a Changelog.
   docker/setup-buildx-action v4, docker/build-push-action v7,
   azure/setup-helm v5. No code changes were needed.
 - The console now needs Node 22.22 or later (react-router 8).
+- Dependency updates (Dependabot PRs #19, #24-30): jsonwebtoken 12 (still
+  the aws-lc-rs backend; three RustCrypto crates leave the tree), toml
+  1.2.3, jsdom 31.0.1; actions/checkout v7, actions/setup-python v7,
+  actions/upload-artifact v7, actions/download-artifact v8,
+  actions/upload-pages-artifact v5. No code changes were needed; the image
+  workflow was run on `main` with the new artifact actions before release.
 - Dependabot no longer proposes `@types/node` majors beyond the Node
   version CI runs, or majors from the `/fuzz` entry (they edited the root
   `Cargo.toml` without its lockfile and broke the `--locked` image build).
@@ -74,6 +92,9 @@ All notable changes are recorded here. The format follows Keep a Changelog.
   a string or an array of strings, is now refused. jsonwebtoken 10 and 11
   accepted `"iss": ["<issuer>"]`; the signature and issuer value were
   still checked, so this was a conformance gap, not a bypass.
+  jsonwebtoken 12 now also checks these types and refuses tokens with
+  unknown critical header extensions (`crit`); the platform's own check
+  stays.
 - Tests pin the JWT registered-claim checks, the agent identity taken
   from a client certificate (x509-parser 0.18 skips malformed SAN entries
   instead of failing the extension), and a 404 for `/assets/<file>/`.
