@@ -307,10 +307,10 @@ impl OidcVerifier {
         now: OffsetDateTime,
     ) -> Result<Principal, AuthError> {
         let claim = |name: &str| AuthError::Claim(name.to_owned());
-        // The JWT library checks the values of `iss` and `aud` but accepts
-        // `iss` as an array (jsonwebtoken 10 and 11). RFC 7519 4.1.1 makes
-        // `iss` a single string; `aud` is a string or an array of strings.
-        // Check the types here so the result does not depend on the library.
+        // RFC 7519 4.1.1 makes `iss` a single string; `aud` is a string or
+        // an array of strings. jsonwebtoken 10 and 11 accepted `iss` as an
+        // array; 12 checks the types too. Check them here as well so the
+        // result does not depend on the library version.
         // NIST 800-53 Rev5: IA-2 (only well-formed tokens from our issuer).
         if c.get("iss").and_then(|v| v.as_str()) != Some(self.config.issuer.as_str()) {
             return Err(claim("iss"));
