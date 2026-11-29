@@ -152,8 +152,13 @@ def check(root: str, expect_package: str) -> list[str]:
             if statement.get("predicateType") != ptype:
                 problems.append(f"{ptype}: statement predicateType is {statement.get('predicateType')!r}")
                 continue
-            if image not in subject_digests(statement):
-                problems.append(f"{ptype}: statement subject is not the image manifest {image}")
+            subjects = subject_digests(statement)
+            if image not in subjects:
+                names = [x.get("name") for x in statement.get("subject", []) if isinstance(x, dict)][:4]
+                problems.append(
+                    f"{ptype}: statement subject is not the image manifest {image}"
+                    f" (subject digests: {sorted(subjects)[:4] or 'none'}; names: {names})"
+                )
                 continue
             pred = statement.get("predicate")
             if not isinstance(pred, dict):
