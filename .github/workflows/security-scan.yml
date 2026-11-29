@@ -1,0 +1,289 @@
+name: security-scan
+
+# Weekly scan of what operators run: source advisories for the latest release
+# tag and main, signature and attestation checks plus Grype on the published
+# release images (each architecture), Grype on the pinned BuildKit builder
+# and SBOM generator images that build them, and an upstream check of every
+# action pin. Any finding fails its job and so the run. SARIF goes to code
+# scanning only from the `sarif` job, which never runs for pull requests.
+# NIST 800-53 Rev5: RA-5 (vulnerability monitoring and scanning), SI-2 (flaw
+# remediation), SR-4 and SR-11 (provenance and authenticity of the images),
+# SI-7 (integrity: exact-identity signature and attestation checks by digest).
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+  # Changes to the scan itself are proven on their own pull request (a new
+  # workflow cannot be dispatched before it exists on main).
+  pull_request:
+    paths:
+      - ".github/workflows/security-scan.yml"
+      - ".github/grype.yaml"
+      - ".github/scripts/check_pins.py"
+
+permissions: {}
+
+concurrency:
+  group: security-scan-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: latest release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The release GitHub marks "Latest" (not a draft, not a prerelease).
+          tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+          # Whole-string match: a multi-line value never reaches GITHUB_OUTPUT.
+          if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::latest release tag is not vX.Y.Z"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "Latest release: $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  source:
+    name: source advisories (${{ matrix.ref }})
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["${{ needs.release.outputs.tag }}", main]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      # Each ref's own rust-toolchain.toml (v0.3.0 says stable, which is right
+      # for that tree).
+      - name: Install the ref's toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      # Manual pin (docs/operations.md); check_pins.py rule M1.
+      # Review-by: 2027-02-16
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: cargo audit
+        run: cargo audit
+      # POAM: cargo-deny-action downloads its cargo-deny binary without a
+      # checksum (plan residual R4).
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        if: ${{ !cancelled() }}
+        with:
+          command: check advisories
+      # POAM: node-version 22 floats within Node 22 (plan residual R5).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22
+      - name: npm audit (from the lockfile; nothing is installed)
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: npm audit --audit-level=moderate
+      - if: ${{ !cancelled() }}
+        env:
+          REF: ${{ matrix.ref }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          echo "Source advisories for $REF: $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: release image (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [radio-gateway, radio-agent]
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
+      REPO: ${{ github.repository }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - id: resolve
+        name: Resolve, verify the signature, check attestations
+        run: |
+          set -euo pipefail
+          image="${IMAGE_NAME,,}"
+          # Whole-string matches: a multi-line value never reaches GITHUB_OUTPUT.
+          if [[ ! $image =~ ^ghcr\.io/[a-z0-9-]+/radio-(gateway|agent)$ ]]; then
+            echo "::error::unexpected image name"; exit 1
+          fi
+          digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::unexpected index digest for $image:$VERSION"; exit 1
+          fi
+          # Exact signer identity: the images.yml run for this release tag.
+          cosign verify "$image@$digest" \
+            --certificate-identity "https://github.com/$REPO/.github/workflows/images.yml@refs/tags/$TAG" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          for kind in SBOM Provenance; do
+            docker buildx imagetools inspect "$image@$digest" --format "{{json .$kind}}" > "$RUNNER_TEMP/$kind.json"
+            if ! jq -e --arg p "linux/$ARCH" '.[$p] | type == "object" and length > 0' "$RUNNER_TEMP/$kind.json" > /dev/null; then
+              echo "::error::no $kind attestation for linux/$ARCH in $image@$digest"; exit 1
+            fi
+          done
+          pdigest=$(docker buildx imagetools inspect --raw "$image@$digest" \
+            | jq -r --arg a "$ARCH" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest] | if length == 1 then .[0] else "" end')
+          if [[ ! $pdigest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::expected exactly one linux/$ARCH manifest in $image@$digest"; exit 1
+          fi
+          echo "ref=registry:$image@$pdigest" >> "$GITHUB_OUTPUT"
+          echo "$image:$VERSION ($digest), linux/$ARCH $pdigest: signature and attestations verified" >> "$GITHUB_STEP_SUMMARY"
+      - name: Grype report
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: ${{ steps.resolve.outputs.ref }}
+          config: .github/grype.yaml
+          fail-build: false
+          only-fixed: false
+          severity-cutoff: high
+          output-format: sarif
+          output-file: grype-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          cache-db: true
+      - if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grype-release-${{ matrix.image }}-${{ matrix.arch }}
+          path: grype-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          retention-days: 7
+          if-no-files-found: error
+      - name: Grype gate, fixable High/Critical
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: ${{ steps.resolve.outputs.ref }}
+          config: .github/grype.yaml
+          fail-build: true
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+          cache-db: true
+
+  # The pinned BuildKit builder (it runs with push credentials in images.yml)
+  # and SBOM generator: Dependabot does not update these digests, so a
+  # fixable High/Critical in them fails here and the digest is bumped by hand
+  # (docs/operations.md). Gate only: findings are printed in the job log.
+  # NIST 800-53 Rev5: RA-5, SR-4.
+  tools:
+    name: build tool image (${{ matrix.tool }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [buildkit, syft-scanner]
+        arch: [amd64, arm64]
+        include:
+          # Same digests as ci.yml and images.yml (check_pins.py rule P4).
+          - tool: buildkit
+            # Review-by: 2027-02-09
+            ref: moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          - tool: syft-scanner
+            # Review-by: 2027-02-09
+            ref: docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      REF: ${{ matrix.ref }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: resolve
+        name: Resolve the platform manifest of the pinned index
+        run: |
+          set -euo pipefail
+          if [[ ! $REF =~ ^[a-z0-9]+(/[a-z0-9-]+)+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::unexpected tool reference"; exit 1
+          fi
+          name="docker.io/${REF%%:*}"
+          pdigest=$(docker buildx imagetools inspect --raw "$name@${REF##*@}" \
+            | jq -r --arg a "$ARCH" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest] | if length == 1 then .[0] else "" end')
+          if [[ ! $pdigest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::expected exactly one linux/$ARCH manifest in $name@${REF##*@}"; exit 1
+          fi
+          echo "ref=registry:$name@$pdigest" >> "$GITHUB_OUTPUT"
+          echo "$REF, linux/$ARCH $pdigest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Grype gate, fixable High/Critical
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: ${{ steps.resolve.outputs.ref }}
+          config: .github/grype.yaml
+          fail-build: true
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+          cache-db: true
+
+  sarif:
+    name: release scan to code scanning (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: images
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [radio-gateway, radio-agent]
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: grype-release-${{ matrix.image }}-${{ matrix.arch }}
+          path: sarif
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: sarif/grype-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          category: grype-release-${{ matrix.image }}-${{ matrix.arch }}
+
+  pins:
+    name: action pins match upstream tags
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Catches upstream tag moves or deletions between Dependabot runs, and
+      # review-by dates that expire between pushes.
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/check_pins.py . --online
+      # Every Grype run applies .github/grype.yaml, so an accepted exception is
+      # absent from SARIF; list the active ones on every run instead.
+      - name: Active Grype exceptions
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/grype_exceptions_summary.sh >> "$GITHUB_STEP_SUMMARY"

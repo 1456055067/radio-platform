@@ -1,0 +1,7 @@
+# Dated nightly for cargo-fuzz (sanitizers need nightly). Bump procedure:
+# docs/operations.md, "Pinned versions and how to bump them".
+[toolchain]
+# Bumped by hand (Dependabot cannot); check_pins.py rule M1 fails CI after:
+# Review-by: 2027-01-12
+channel = "nightly-2026-11-14"
+profile = "minimal"

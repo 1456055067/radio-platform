@@ -64,8 +64,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo audit
 cargo deny check            # licenses, sources, bans, advisories (deny.toml)
-(cd fuzz && cargo +nightly fuzz build)
+(cd fuzz && cargo fuzz build)  # dated nightly from fuzz/rust-toolchain.toml
 (cd frontend && npm ci && npm audit && npm run typecheck && npm test && npm run build)
+python3 -I .github/scripts/check_npm_licenses.py .   # after npm ci
+python3 -I .github/scripts/check_pins.py .   # pins, scan policy, Reason/Review-by dates
+python3 -I .github/scripts/test_guards.py
+actionlint                     # when .github/workflows changed
 (cd frontend && npm run e2e)   # browser tests; needs `npx playwright install chromium` once
 ```
 
@@ -88,6 +92,11 @@ gate. The agents live in `.claude/agents/`. Run artifacts go to
 Frontend rules:
 - Pin exact dependency versions, chosen from releases at least two weeks
   old. Keep `ignore-scripts=true`.
+  - Exception: a release that fixes a High or Critical advisory is taken at
+    once, without the two-week age or the Dependabot cooldown. A maintainer
+    reviews that release and records the advisory ID and the review in the
+    pull request (`SECURITY.md`, "Remediation timelines"). Dependabot
+    security updates are enabled and skip the cooldown.
 - Never retry state-changing requests.
 - Never put tokens in localStorage or sessionStorage.
 - Never render HTML from data.

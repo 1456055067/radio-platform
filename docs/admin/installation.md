@@ -48,13 +48,18 @@ Choose one packaging:
 
     `deployments/container/Dockerfile` builds a `gateway` image (with the
     console at `/usr/share/radio-platform/ui`). Published images are signed
-    with cosign; verify and pin by digest:
+    with cosign; verify against the exact signer (the `images.yml` run for
+    the release tag) and pin by digest:
 
     ```bash
-    cosign verify ghcr.io/<owner>/radio-gateway@<digest> \
-      --certificate-identity-regexp '^https://github.com/<owner>/' \
+    cosign verify ghcr.io/1456055067/radio-gateway@sha256:<digest> \
+      --certificate-identity 'https://github.com/1456055067/radio-platform/.github/workflows/images.yml@refs/tags/vX.Y.Z' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com
     ```
+
+    See [Deployment](../deployment.md#production-packaging-phase-6) for
+    resolving the digest, the anchored pattern for any release, and Helm
+    `image.digest`.
 
 === "From source"
 

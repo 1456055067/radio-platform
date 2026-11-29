@@ -18,7 +18,9 @@ unmaintained = "workspace"
 # No ignores: cargo-deny checks the resolved build graph, so lockfile-only
 # entries such as libsqlite3-sys (RUSTSEC-2026-0459, ignored in
 # .cargo/audit.toml) never reach it. Any ignore added here must also be
-# justified in .cargo/audit.toml.
+# justified in .cargo/audit.toml, and needs its own `# Reason:` (or a
+# non-empty `reason` field) and `# Review-by: YYYY-MM-DD` comment directly
+# above the id (.github/scripts/check_pins.py rule G2).
 ignore = []
 
 [licenses]

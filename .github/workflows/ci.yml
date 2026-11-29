@@ -19,11 +19,22 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - name: Toolchain matches rust-toolchain.toml
+        # NIST 800-53 Rev5: SA-15 (CI builds with the pinned toolchain)
+        run: |
+          want=$(python3 -I -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          got=$(rustc --version)
+          echo "rust-toolchain.toml: $want; rustc: $got"
+          case "$got" in
+            "rustc $want "*) ;;
+            *) echo "::error::rustc is not the pinned $want"; exit 1 ;;
+          esac
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all -- --check
       - run: cargo check --workspace --all-targets
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -42,14 +53,21 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # POAM: node-version 22 floats within Node 22 (plan residual R5).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       # .npmrc sets ignore-scripts: no dependency install hooks run.
       - run: npm ci
+      - name: npm licenses are on the allow-list
+        # NIST 800-53 Rev5: CM-10 (license allow-list over every lockfile package)
+        working-directory: .
+        run: python3 -I .github/scripts/check_npm_licenses.py .
       - run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm test
@@ -59,10 +77,14 @@ jobs:
     name: browser e2e (Playwright)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # POAM: node-version 22 floats within Node 22 (plan residual R5).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -72,11 +94,13 @@ jobs:
       - working-directory: frontend
         run: |
           npm ci
+          # POAM: Playwright downloads its browser build without a pinned
+          # checksum (plan residual R5); test-only, never shipped.
           npx playwright install --with-deps chromium
           npm run build
           npm run e2e
       - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: |
@@ -89,6 +113,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
+        # POAM: test-only service pinned by tag, not digest (plan residual R6).
         image: postgres:18-alpine
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -96,9 +121,12 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Start a TLS PostgreSQL with a throw-away test CA
         run: |
           d="$RUNNER_TEMP/pgtls"; mkdir -p "$d"; cd "$d"
@@ -109,6 +137,7 @@ jobs:
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out server.crt
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=other CA" -keyout other.key -out other.crt
           echo "127.0.0.1 pg-tls.test" | sudo tee -a /etc/hosts
+          # POAM: test-only postgres:18-alpine pinned by tag, not digest (plan residual R6).
           docker run -d --name pgtls -p 127.0.0.1:5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -v "$d:/certs:ro" postgres:18-alpine \
             sh -c 'mkdir -p /etc/pgtls && cp /certs/server.crt /certs/server.key /etc/pgtls/ && chown -R postgres /etc/pgtls && chmod 600 /etc/pgtls/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/etc/pgtls/server.crt -c ssl_key_file=/etc/pgtls/server.key'
           for _ in $(seq 1 30); do docker exec pgtls pg_isready -U postgres -h 127.0.0.1 && break; sleep 1; done
@@ -125,9 +154,14 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install cargo-audit --locked
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      # Manual pin (docs/operations.md); check_pins.py rule M1.
+      # Review-by: 2027-02-16
+      - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit
       - name: Lockfile-only advisories are not built
         run: |
@@ -141,18 +175,30 @@ jobs:
     name: supply chain (cargo-deny)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # POAM: cargo-deny-action downloads its cargo-deny binary without a
+      # checksum (plan residual R4).
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories bans licenses sources
 
   helm:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          # Manual pin (docs/operations.md); check_pins.py rule M1.
+          # Review-by: 2027-02-23
+          version: v4.3.2
+          checksum-policy: required
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: helm lint deployments/helm/radio-platform
       - name: Rendered gateway.toml passes the gateway's own checks
         run: |
@@ -202,11 +248,35 @@ jobs:
             echo "::error::a chart-owned table in config was accepted"; exit 1
           fi
 
+  # Builds both images natively per architecture (like images.yml, no QEMU),
+  # checks their SBOM and provenance attestations and scans them with Grype.
+  # PR runs hold a read-only token: SARIF is kept as an artifact here and sent
+  # to code scanning only by container-sarif on pushes to main.
   container:
-    runs-on: ubuntu-24.04
+    name: container (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      # Same pinned SBOM generator as images.yml and security-scan.yml; bump
+      # all together (docs/operations.md, "Pinned versions and how to bump
+      # them"). check_pins.py rules P4 and M1.
+      # Review-by: 2027-02-09
+      SBOM_GENERATOR: docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # NIST 800-53 Rev5: SR-4 (pinned BuildKit builder)
+          # Review-by: 2027-02-09
+          driver-opts: image=moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       - name: Build both images (not pushed)
         run: |
           for t in gateway agent; do
@@ -215,20 +285,169 @@ jobs:
       - name: Images run as non-root and validate the examples
         run: |
           test "$(docker inspect radio-gateway:ci --format '{{.Config.User}}')" = "65532:65532"
+          test "$(docker inspect radio-agent:ci --format '{{.Config.User}}')" = "65532:65532"
           docker run --rm -v "$PWD/deployments/examples:/e:ro" radio-gateway:ci --check-config /e/gateway.example.toml
           docker run --rm -v "$PWD/deployments/examples:/e:ro" radio-agent:ci --check-config /e/agent.example.toml
+      - name: SBOM and provenance attestations (local OCI layout, not pushed)
+        # NIST 800-53 Rev5: SR-4 (provenance), CM-8 (SBOM) checked outside release tags
+        run: |
+          for t in gateway agent; do
+            docker buildx build -f deployments/container/Dockerfile --target "$t" \
+              --attest "type=sbom,generator=$SBOM_GENERATOR" --attest type=provenance,mode=max \
+              --output "type=oci,dest=$RUNNER_TEMP/oci-$t,tar=false" .
+            python3 -I .github/scripts/check_oci_attestations.py "$RUNNER_TEMP/oci-$t" --expect-package libc6
+          done
+      # Grype: a full report (every finding, never fails) as SARIF, then a gate
+      # that fails on fixable High or Critical. NIST 800-53 Rev5: RA-5, SI-2.
+      # The explicit docker: scheme stops a failed --load from falling back to
+      # a registry pull of an attacker-registrable docker.io name.
+      - name: Grype report (gateway)
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: docker:radio-gateway:ci
+          config: .github/grype.yaml
+          fail-build: false
+          only-fixed: false
+          severity-cutoff: high
+          output-format: sarif
+          output-file: grype-gateway.sarif
+          cache-db: true
+      - name: Grype report (agent)
+        if: ${{ !cancelled() }}
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: docker:radio-agent:ci
+          config: .github/grype.yaml
+          fail-build: false
+          only-fixed: false
+          severity-cutoff: high
+          output-format: sarif
+          output-file: grype-agent.sarif
+          cache-db: true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grype-ci-sarif-${{ matrix.arch }}
+          path: |
+            grype-gateway.sarif
+            grype-agent.sarif
+          retention-days: 7
+          if-no-files-found: error
+      - name: Grype gate, fixable High/Critical (gateway)
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: docker:radio-gateway:ci
+          config: .github/grype.yaml
+          fail-build: true
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+          cache-db: true
+      - name: Grype gate, fixable High/Critical (agent)
+        if: ${{ !cancelled() }}
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          image: docker:radio-agent:ci
+          config: .github/grype.yaml
+          fail-build: true
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+          cache-db: true
+
+  # Trusted pushes to main only: the one job in this workflow with a write
+  # scope, and it never runs for pull requests.
+  container-sarif:
+    name: container scan to code scanning (${{ matrix.arch }})
+    needs: container
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: grype-ci-sarif-${{ matrix.arch }}
+          path: sarif
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: sarif/grype-gateway.sarif
+          category: grype-ci-gateway-${{ matrix.arch }}
+      - if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: sarif/grype-agent.sarif
+          category: grype-ci-agent-${{ matrix.arch }}
 
   fuzz-smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@nightly
-      - run: cargo install cargo-fuzz --locked
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned nightly (fuzz/rust-toolchain.toml)
+        working-directory: fuzz
+        run: rustup toolchain install && rustc --version
+      # Manual pin (docs/operations.md); check_pins.py rule M1.
+      # Review-by: 2027-02-16
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+        working-directory: fuzz
       - name: Run each fuzz target for 60 s
         working-directory: fuzz
         run: |
-          for t in $(cargo +nightly fuzz list); do
+          for t in $(cargo fuzz list); do
             mkdir -p "corpus/$t"
             if [ -d "seeds/$t" ]; then cp "seeds/$t/"* "corpus/$t/"; fi
-            cargo +nightly fuzz run "$t" "corpus/$t" -- -max_total_time=60 -rss_limit_mb=1024
+            cargo fuzz run "$t" "corpus/$t" -- -max_total_time=60 -rss_limit_mb=1024
           done
+
+  # A required check: offline (no network), so an API outage or rate limit
+  # cannot block a pull request, a security fix included. It depends only on
+  # the tree and the date (expired Review-by dates fail it by design).
+  guards:
+    name: supply-chain guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Guard self-tests
+        run: python3 -I .github/scripts/test_guards.py
+      # NIST 800-53 Rev5: SR-4, SA-10, SA-15 (pins), SI-2 (exceptions expire)
+      - name: Actions, images and toolchains are pinned
+        run: python3 -I .github/scripts/check_pins.py .
+      # Every Grype run applies .github/grype.yaml, so an accepted exception is
+      # absent from SARIF; list the active ones on every run instead.
+      - name: Active Grype exceptions
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/grype_exceptions_summary.sh >> "$GITHUB_STEP_SUMMARY"
+
+  # Upstream check of every action pin (needs api.github.com). Intentionally
+  # NOT a required check: an API outage, a rate limit or an upstream tag move
+  # must not block merging (for example a security fix). It runs on every
+  # pull request and push, and weekly in security-scan.yml (`pins`); a red
+  # result is investigated (it can mean an imposter commit or a moved tag).
+  # NIST 800-53 Rev5: SR-4 (provenance of action pins)
+  pins-online:
+    name: supply-chain pins (online)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Action SHAs are the upstream tags' commits
+        env:
+          # Read-only token (fork PRs get read-only tokens too); never printed.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/check_pins.py . --online

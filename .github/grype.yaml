@@ -1,0 +1,17 @@
+# Grype policy for CI and the weekly release scan; every Grype run passes it
+# explicitly with `config:`. NIST 800-53 Rev5: RA-5, SI-2.
+#
+# Only the `ignore` key is allowed here (.github/scripts/check_pins.py rule G1
+# rejects any other setting, so the gate cannot be relaxed from this file).
+# Every ignore must name the vulnerability and the package, say why no shipped
+# image is affected or why no fix can be taken (see SECURITY.md, "Remediation
+# timelines"), and carry a review date. Format, checked by check_pins.py:
+#
+#   ignore:
+#     # Reason: <why no shipped image is affected, or why no fix can be taken>
+#     # Severity: <rating> (<source>, <date checked>)
+#     # Review-by: YYYY-MM-DD   (at most 90 days ahead, 30 for Critical/High; CI fails after it)
+#     - vulnerability: CVE-YYYY-NNNN
+#       package:
+#         name: <package>
+ignore: []

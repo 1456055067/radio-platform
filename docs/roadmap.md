@@ -309,6 +309,19 @@ service (ADR 0010).
 - [ ] Load test of a deployed gateway with PostgreSQL and TLS.
 - [ ] OpenTelemetry tracing; agent-side metrics.
 - [ ] Partitioning of `events` and `transmissions`.
+- [ ] Supply-chain hardening (POA&M items 8, 9 and 12; threats T52,
+  T58–T61). Implemented on the `supply-chain-hardening` branch and tested
+  locally: actions pinned by commit SHA, base images, builder and SBOM
+  generator by digest, Rust 1.100.0 and a dated fuzz nightly, guarded by
+  `.github/scripts/check_pins.py` (222 guard tests in
+  `.github/scripts/test_guards.py` pass); npm license allow-list; Grype on
+  both images and architectures in CI; weekly `security-scan.yml`;
+  remediation timelines in `SECURITY.md`; documented in
+  `docs/operations.md` and `docs/deployment.md`. Open until the CI jobs
+  and the weekly scan have run (NOT RUN; run IDs to be added) and the
+  branch ruleset and Actions settings are applied after merge.
+- [ ] Enforced image-signature verification at deploy (admission policy;
+  deployer responsibility today, CM-14).
 - [x] Stale stored telemetry (seen once in CI, 2026-11-26): the gateway
   wrote at most one snapshot per second per scanner and dropped the store
   write for a snapshot inside that second, so with no further change
