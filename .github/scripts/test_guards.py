@@ -1226,13 +1226,14 @@ class OciLayout:
     ) -> dict[str, str]:
         image = self.put({"schemaVersion": 2, "mediaType": MANIFEST, "layers": []})
         subj = (subject or image).split(":", 1)[1]
+        subj_list = [] if subject == "" else [{"name": "img", "digest": {"sha256": subj}}]
         layers = []
         blobs = {"image": image}
         if sbom:
             blobs["sbom"] = self.put({
                 "_type": "https://in-toto.io/Statement/v0.1",
                 "predicateType": SPDX,
-                "subject": [{"name": "img", "digest": {"sha256": subj}}],
+                "subject": subj_list,
                 "predicate": {"spdxVersion": "SPDX-2.3", "packages": [{"name": p} for p in packages]},
             })
             layers.append({"mediaType": "application/vnd.in-toto+json", "digest": blobs["sbom"],
@@ -1241,7 +1242,7 @@ class OciLayout:
             blobs["provenance"] = self.put({
                 "_type": "https://in-toto.io/Statement/v0.1",
                 "predicateType": SLSA02,
-                "subject": [{"name": "img", "digest": {"sha256": subj}}],
+                "subject": subj_list,
                 "predicate": {"buildType": "https://mobyproject.org/buildkit@v1",
                               "materials": [{"uri": "pkg:docker/rust@1.100.0-bookworm"}]},
             })
@@ -1292,6 +1293,16 @@ class CheckOciAttestations(unittest.TestCase):
 
     def test_sbom_without_package(self) -> None:
         self.oci.build(packages=("libssl3",))
+        self.expect(1, "does not list package 'libc6'")
+
+    def test_empty_subject_bound_by_annotation(self) -> None:
+        # BuildKit's own layout: statements with no subject, bound by the
+        # attestation manifest's vnd.docker.reference.digest.
+        self.oci.build(subject="")
+        self.expect(0, "0 attestation problem(s)")
+
+    def test_empty_subject_still_needs_package(self) -> None:
+        self.oci.build(subject="", packages=("libssl3",))
         self.expect(1, "does not list package 'libc6'")
 
     def test_subject_is_another_manifest(self) -> None:

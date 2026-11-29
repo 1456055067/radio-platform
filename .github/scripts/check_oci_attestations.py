@@ -15,6 +15,11 @@ type=provenance,… --output type=oci,dest=<dir>,tar=false`. It must contain:
       - a SLSA provenance statement (v0.2 or v1) about the image manifest with
         a build definition and non-empty materials / resolved dependencies.
 
+BuildKit stores the statements in the attestation manifest with an empty
+`subject` (seen on every CI run, BuildKit v0.35.1): the image they describe is
+the one named by the manifest's `vnd.docker.reference.digest`, which is
+checked above. A statement that does name subjects must name the image.
+
 Every digest read from JSON must be `sha256:<64 hex>` before it is used as a
 path, and each blob is capped at 64 MiB.
 
@@ -153,7 +158,9 @@ def check(root: str, expect_package: str) -> list[str]:
                 problems.append(f"{ptype}: statement predicateType is {statement.get('predicateType')!r}")
                 continue
             subjects = subject_digests(statement)
-            if image not in subjects:
+            raw = statement.get("subject")
+            empty = raw is None or raw == []
+            if not empty and image not in subjects:
                 names = [x.get("name") for x in statement.get("subject", []) if isinstance(x, dict)][:4]
                 problems.append(
                     f"{ptype}: statement subject is not the image manifest {image}"
