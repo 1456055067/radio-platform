@@ -95,7 +95,9 @@ NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 TAG = re.compile(r"^v[0-9][0-9A-Za-z.+-]*$")
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 NIGHTLY = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
-VULN_ID = re.compile(r"^(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$")
+# CVE, GitHub (GHSA) or Go vulnerability database (GO-YYYY-NNNN) id: Grype
+# reports Go-module findings by their GO- id.
+VULN_ID = re.compile(r"^(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3}|GO-\d{4}-\d{4,})$")
 REVIEW_BY = re.compile(r"Review-by:\s*(\d{4}-\d{2}-\d{2})\b")
 # A `# Reason:` comment line with text on the same line ([ \t], never a newline).
 REASON = re.compile(r"^[ \t]*#[ \t]*Reason:[ \t]*\S", re.M)
@@ -910,7 +912,7 @@ def check_grype(rep: Report, root: str, today: datetime.date) -> None:
                 rep.add(path, i + 1, "G1", "every ignore entry must start with `- vulnerability: <id>`")
                 continue
             if not VULN_ID.match(m.group(1)):
-                rep.add(path, i + 1, "G1", f"vulnerability id {m.group(1)} is not a CVE or GHSA id")
+                rep.add(path, i + 1, "G1", f"vulnerability id {m.group(1)} is not a CVE, GHSA or GO id")
             block = comment_block_above(lines, i)
             if "`" in block:
                 rep.add(path, i + 1, "G1", "no backticks in an exception's comments (they are printed in the job summary)")

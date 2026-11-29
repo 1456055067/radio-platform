@@ -14,4 +14,34 @@
 #     - vulnerability: CVE-YYYY-NNNN
 #       package:
 #         name: <package>
-ignore: []
+ignore:
+    # Reason: found in the pinned BuildKit builder moby/buildkit v0.35.1
+    # (buildx-stable-1@sha256:baf6138e...0b4c), the newest BuildKit release
+    # (2026-11-19); no BuildKit release with the fix exists yet. The builder
+    # runs only in CI and is not part of any shipped image. Bump the builder
+    # digest and drop this entry as soon as a fixed release is published.
+    # Severity: Critical (Grype DB, CI run 46297553326, checked 2026-11-29)
+    # Review-by: 2026-12-29
+    - vulnerability: CVE-2026-4738
+      package:
+        name: zlib
+    # Reason: found in the pinned BuildKit builder moby/buildkit v0.35.1
+    # (buildx-stable-1@sha256:baf6138e...0b4c), the newest BuildKit release
+    # (2026-11-19); no BuildKit release with the fix exists yet. The builder
+    # runs only in CI and is not part of any shipped image. Bump the builder
+    # digest and drop this entry as soon as a fixed release is published.
+    # Severity: High (Grype DB, CI run 46297553326, checked 2026-11-29)
+    # Review-by: 2026-12-29
+    - vulnerability: GO-2026-4971
+      package:
+        name: stdlib
+    # Reason: found in the pinned BuildKit builder moby/buildkit v0.35.1
+    # (buildx-stable-1@sha256:baf6138e...0b4c), the newest BuildKit release
+    # (2026-11-19); no BuildKit release with the fix exists yet. The builder
+    # runs only in CI and is not part of any shipped image. Bump the builder
+    # digest and drop this entry as soon as a fixed release is published.
+    # Severity: High (Grype DB, CI run 46297553326, checked 2026-11-29)
+    # Review-by: 2026-12-29
+    - vulnerability: GHSA-hfg8-hc9c-6c3h
+      package:
+        name: github.com/moby/go-archive

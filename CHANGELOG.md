@@ -83,7 +83,7 @@ after merge.
   checksum-verified.
 - **Container base images are pinned by multi-arch index digest**:
   `node:22-bookworm-slim`, `rust:1.100.0-bookworm` and
-  `distroless/cc-debian12:nonroot`. The `RUST_VERSION` and `NODE_VERSION`
+  `distroless/cc-debian13:nonroot`. The `RUST_VERSION` and `NODE_VERSION`
   build arguments no longer choose the base image, so do not pass them to
   `docker build`. Dependabot refreshes the digests and does not propose a
   new Node major. A Dependabot `rust` tag bump fails `supply-chain guards`
@@ -105,6 +105,19 @@ after merge.
   GHSA-72w2-rjgg-q729) and the review-by date 2027-01-28.
 
 ### Security
+- **Runtime base moved to Debian 13** (`gcr.io/distroless/cc-debian13`,
+  pinned by digest). The first CI image scan found libssl3 3.0.20 in
+  `cc-debian12:nonroot` with one fixable Critical and four fixable High
+  CVEs (fixed in Debian 3.0.22, not yet in a distroless rebuild). The
+  gateway and agent do not link OpenSSL. **The published 0.3.0 images
+  contain that libssl3**; the weekly release scan reports them until a
+  patch release is built on the new base. Binaries are still built on
+  Debian 12 (glibc 2.36) and run on Debian 13 (glibc 2.41).
+- The SBOM generator is pinned to `docker/buildkit-syft-scanner` 1.13.0
+  (taken early under the High/Critical exemption). Three findings in the
+  pinned BuildKit builder v0.35.1, the newest release, have dated
+  exceptions in `.github/grype.yaml` (review by 2026-12-29); the builder
+  runs only in CI.
 - Dependabot alerts and Dependabot security updates are enabled for the
   repository (2026-11-29). Security updates skip the 14-day cooldown. A
   release that fixes a High or Critical advisory may also be taken by hand

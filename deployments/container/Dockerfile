@@ -37,7 +37,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # Runtime: distroless (glibc, CA certificates, no shell, no package
 # manager), non-root user 65532.
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS gateway
+# Debian 13: the cc-debian12 image carried libssl3 3.0.20 with fixable
+# Critical/High CVEs (Grype, 2026-11-29). Binaries built on bookworm
+# (glibc 2.36) run on trixie (glibc 2.41). The binaries do not link OpenSSL.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS gateway
 LABEL org.opencontainers.image.title="radio-platform gateway" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/api-gateway /usr/local/bin/api-gateway
@@ -47,7 +50,7 @@ EXPOSE 8443 9443 9464
 ENTRYPOINT ["/usr/local/bin/api-gateway"]
 CMD ["/etc/radio/gateway.toml"]
 
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS agent
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS agent
 LABEL org.opencontainers.image.title="radio-platform site agent" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/scanner-agent /usr/local/bin/scanner-agent

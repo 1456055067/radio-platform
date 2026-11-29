@@ -201,7 +201,7 @@ class CheckPins(unittest.TestCase):
         self.expect(1, "P4: image=moby/buildkit:latest is not pinned")
 
     def test_unpinned_generator_via_env(self) -> None:
-        self.ci("SBOM_GENERATOR: docker/buildkit-syft-scanner:stable-1@sha256:", "SBOM_GENERATOR: docker/buildkit-syft-scanner:stable-1 #")
+        self.ci("SBOM_GENERATOR: docker/buildkit-syft-scanner:1.13.0@sha256:", "SBOM_GENERATOR: docker/buildkit-syft-scanner:1.13.0 #")
         self.expect(1, "P4: generator= via $SBOM_GENERATOR")
 
     # P5
@@ -268,7 +268,7 @@ class CheckPins(unittest.TestCase):
 
     def test_grype_wildcard_id(self) -> None:
         self.t.write(".github/grype.yaml", grype_entry(review=days(30), vuln='"*"'))
-        self.expect(1, "G1: vulnerability id * is not a CVE or GHSA id")
+        self.expect(1, "G1: vulnerability id * is not a CVE, GHSA or GO id")
 
     def test_grype_entry_without_package(self) -> None:
         self.t.write(".github/grype.yaml", grype_entry(review=days(30)).replace("    package:\n      name: libfoo\n", ""))
@@ -405,12 +405,12 @@ class CheckPins(unittest.TestCase):
         self.expect(1, "T2: FROM uses a build argument")
 
     def test_from_digest_without_tag(self) -> None:
-        self.docker("cc-debian12:nonroot@", "cc-debian12@")
+        self.docker("cc-debian13:nonroot@", "cc-debian13@")
         self.expect(1, "T2: base image has a digest but no tag")
 
     def test_from_lowercase_keyword(self) -> None:
-        old = "FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS agent"
-        self.docker(old, "from gcr.io/distroless/cc-debian12:nonroot AS agent")
+        old = "FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS agent"
+        self.docker(old, "from gcr.io/distroless/cc-debian13:nonroot AS agent")
         self.expect(1, "T2: base image not pinned by @sha256")
 
     def test_rust_from_other_registry_spelling(self) -> None:
@@ -422,7 +422,7 @@ class CheckPins(unittest.TestCase):
 
     # Regression test for QA defect QA-4 (fixed in fix round 1).
     def test_second_rust_stage_short_name(self) -> None:
-        old = "FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS agent"
+        old = "FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS agent"
         self.docker(old, f"FROM rust:1.99.0-bookworm@sha256:{D64} AS agent")
         self.expect(1, "T2:")
 
@@ -475,7 +475,15 @@ class CheckPins(unittest.TestCase):
 
     def test_grype_lowercase_cve(self) -> None:
         self.t.write(".github/grype.yaml", grype_entry(review=days(10), vuln="cve-2026-12345"))
-        self.expect(1, "is not a CVE or GHSA id")
+        self.expect(1, "is not a CVE, GHSA or GO id")
+
+    def test_grype_go_id_allowed(self) -> None:
+        self.t.write(".github/grype.yaml", grype_entry(review=days(10), vuln="GO-2026-4971"))
+        self.expect(0, "0 pin violation(s)")
+
+    def test_grype_go_id_malformed(self) -> None:
+        self.t.write(".github/grype.yaml", grype_entry(review=days(10), vuln="GO-26-1"))
+        self.expect(1, "is not a CVE, GHSA or GO id")
 
     def test_grype_ghsa_allowed(self) -> None:
         self.t.write(".github/grype.yaml", grype_entry(review=days(10), vuln="GHSA-2345-6789-cfgh"))
@@ -581,7 +589,7 @@ class CheckPins(unittest.TestCase):
         self.expect(1, "T2: spell the image in full as docker.io/library/rust")
 
     def test_second_rust_stage_canonical_mismatch(self) -> None:
-        old = "FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS agent"
+        old = "FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS agent"
         self.docker(old, f"FROM docker.io/library/rust:1.99.0-bookworm@sha256:{D64} AS agent")
         self.expect(1, "T2: rust tag 1.99.0-bookworm != rust-toolchain.toml channel 1.100.0")
 
@@ -774,7 +782,7 @@ class CheckPins(unittest.TestCase):
         self.expect(1, "P4: moby/buildkit is pinned to different digests across workflows")
 
     def test_tool_not_scanned_weekly(self) -> None:
-        self.scan("          - tool: syft-scanner\n            " + self.RB_TOOL + "            ref: docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315\n", "")
+        self.scan("          - tool: syft-scanner\n            " + self.RB_TOOL + "            ref: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430\n", "")
         self.expect(1, "P4: docker/buildkit-syft-scanner is not scanned by .github/workflows/security-scan.yml")
 
     def test_tool_ref_unpinned(self) -> None:

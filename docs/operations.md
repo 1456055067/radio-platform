@@ -344,11 +344,11 @@ advisory (`SECURITY.md`, "Remediation timelines").
 |---|---|---|---|---|
 | Rust stable | `1.100.0` | `rust-toolchain.toml` `channel`; Dockerfile `FROM docker.io/library/rust:1.100.0-bookworm@sha256:…` and `ARG RUST_VERSION=1.100.0` (build stage) | By hand (three places at once) | T1, T2 |
 | Fuzz nightly | `nightly-2026-11-14` | `fuzz/rust-toolchain.toml` `channel` | By hand | T3, M1 |
-| Base images (`node`, `rust`, `distroless/cc-debian12`) | `tag@sha256:<index digest>` | `deployments/container/Dockerfile` (every `FROM`) | Dependabot (`docker`, weekly, 14-day cooldown); the `rust` tag also needs the Rust stable bump | T2 |
+| Base images (`node`, `rust`, `distroless/cc-debian13`) | `tag@sha256:<index digest>` | `deployments/container/Dockerfile` (every `FROM`) | Dependabot (`docker`, weekly, 14-day cooldown); the `rust` tag also needs the Rust stable bump | T2 |
 | Node major | `22` | Dockerfile `node:22-bookworm-slim`, every `node-version: 22` in the workflows, `frontend/package.json` `engines` | By hand (Dependabot ignores node majors) | T2 (Dockerfile against the workflows) |
 | GitHub Actions | `owner/repo@<40-hex commit> # vX.Y.Z` | every `uses:` in `.github/workflows/*.yml` | Dependabot (`github-actions`, weekly, 14-day cooldown) updates the SHA and the comment together | P1; `--online` |
 | BuildKit builder | `moby/buildkit:buildx-stable-1@sha256:baf6138e…0b4c` | `ci.yml` `container` (`driver-opts`); `images.yml` `build` and `merge` (`driver-opts`); `security-scan.yml` `tools` | By hand | P4, M1 |
-| SBOM generator | `docker/buildkit-syft-scanner:stable-1@sha256:873a7458…6315` | `ci.yml` `container` (`SBOM_GENERATOR`); `images.yml` `attests:`; `security-scan.yml` `tools` | By hand | P4, M1 |
+| SBOM generator | `docker/buildkit-syft-scanner:1.13.0@sha256:a1903793…c430` | `ci.yml` `container` (`SBOM_GENERATOR`); `images.yml` `attests:`; `security-scan.yml` `tools` | By hand | P4, M1 |
 | cargo-audit | `0.23.0` | `ci.yml` `audit`; `security-scan.yml` `source` | By hand | P2, M1 |
 | cargo-fuzz | `0.13.2` | `ci.yml` `fuzz-smoke`; `fuzz-nightly.yml` | By hand | P2, M1 |
 | helm | `v4.3.2` (`checksum-policy: required`) | `ci.yml` `helm` (`azure/setup-helm` `version:`) | By hand | M1 |
@@ -446,7 +446,7 @@ tok=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=r
 curl -fsSI -H "Authorization: Bearer $tok" -H "$accept" \
   "https://registry-1.docker.io/v2/$repo/manifests/$tag" | grep -i docker-content-digest
 curl -fsSI -H "$accept" \
-  https://gcr.io/v2/distroless/cc-debian12/manifests/nonroot | grep -i docker-content-digest
+  https://gcr.io/v2/distroless/cc-debian13/manifests/nonroot | grep -i docker-content-digest
 ```
 
 With Docker installed, `docker buildx imagetools inspect <image>:<tag>`
