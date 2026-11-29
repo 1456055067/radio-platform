@@ -248,11 +248,40 @@ Both are **off by default**.
 
 - **Images:** `deployments/container/Dockerfile` builds `gateway` (with the
   console at `/usr/share/radio-platform/ui`) and `agent` targets on
-  distroless, running as UID 65532. CI publishes amd64 and arm64 images
-  with SBOM and provenance, signed with cosign (keyless). Verify before
-  deploying:
-  `cosign verify ghcr.io/<owner>/radio-gateway@<digest> --certificate-identity-regexp '^https://github.com/<owner>/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
-  Pin images by digest.
+  distroless, running as UID 65532, from base images pinned by digest.
+  `.github/workflows/images.yml` publishes amd64 and arm64 images with SBOM
+  and provenance attestations and signs each manifest list with cosign
+  (keyless). Release tag `vX.Y.Z` publishes image tag `X.Y.Z`. Verify
+  before deploying, and deploy by digest:
+
+  1. Resolve the digest of the release you want, for example
+     `docker buildx imagetools inspect ghcr.io/1456055067/radio-gateway:X.Y.Z`
+     (the `Digest:` line, `sha256:…`).
+  2. Verify it against the exact signer, the `images.yml` run for that
+     release tag:
+
+     ```bash
+     cosign verify ghcr.io/1456055067/radio-gateway@sha256:<digest> \
+       --certificate-identity 'https://github.com/1456055067/radio-platform/.github/workflows/images.yml@refs/tags/vX.Y.Z' \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com
+     ```
+
+     Do the same for `radio-agent`. Where a policy has to accept any
+     release, use the anchored pattern instead of the exact identity:
+     `--certificate-identity-regexp '^https://github\.com/1456055067/radio-platform/\.github/workflows/images\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'`.
+     Never use a pattern that accepts any repository or workflow of the
+     owner, or any ref: images built by a dispatch on `main` (tagged with
+     the commit SHA) are signed with a `refs/heads/main` identity and are
+     not releases.
+  3. Deploy that digest: in Helm set `image.digest: sha256:<digest>`
+     (it takes precedence over `image.tag`); elsewhere use
+     `ghcr.io/1456055067/radio-gateway@sha256:<digest>`.
+
+  The chart does not check signatures itself. Enforcing verification at
+  admission (for example with a cluster image policy) is the deployer's
+  responsibility (NIST 800-53 CM-14, Inherited / deployer). If you mirror
+  the images to your own registry, verify before mirroring and deploy the
+  same digest.
 - **Kubernetes:** `helm install radio deployments/helm/radio-platform -f
   my-values.yaml`. Create the TLS, agent CA and database secrets (and, for
   a private database CA, the `secrets.databaseCa` Secret) first (see

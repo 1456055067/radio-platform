@@ -4,6 +4,10 @@
 # Every update still goes through CI (cargo-deny, cargo audit, npm audit,
 # tests). npm updates must respect the project rule of exact versions at
 # least two weeks old, so the cooldown below delays new releases by 14 days.
+# Dependabot security updates (enabled 2026-11-29 in the repository
+# settings) are not subject to the cooldown, and a release that fixes a High
+# or Critical advisory may be taken by hand at once (SECURITY.md,
+# "Remediation timelines"; AGENTS.md).
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -32,6 +36,8 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 
+  # Actions are pinned as `owner/repo@<commit sha> # vX.Y.Z`; Dependabot
+  # updates the SHA and the comment together. NIST 800-53 Rev5: SR-4, SA-10.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -47,12 +53,32 @@ updates:
     cooldown:
       default-days: 14
 
+  # Base images are pinned as `tag@sha256:<index digest>` with no ARG in
+  # FROM, so Dependabot can refresh the digests (distroless and node move
+  # often for Debian security fixes).
+  # A `rust` tag bump (for example 1.101.0-bookworm) fails the CI `guards`
+  # job on purpose: finish it on the same branch with the manual toolchain
+  # bump (rust-toolchain.toml and ARG RUST_VERSION).
+  # Pins Dependabot cannot update (Rust toolchain, fuzz nightly, BuildKit
+  # builder, SBOM generator, cargo-audit, cargo-fuzz, helm) are listed in
+  # docs/operations.md, "Pinned versions and how to bump them". Except the
+  # Rust toolchain, each carries a `# Review-by:` date that fails CI once it
+  # passes (check_pins.py rule M1); the weekly scan also runs Grype on the
+  # builder and generator images.
   - package-ecosystem: docker
     directory: /deployments/container
     schedule:
       interval: weekly
     cooldown:
       default-days: 14
+    ignore:
+      # Keep Node on 22, like `node-version` in the workflows and `engines`;
+      # raise them together (check_pins.py rule T2 enforces it). Both name
+      # forms are listed until the first Dependabot run shows which it uses.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "library/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: cargo
     directory: /fuzz

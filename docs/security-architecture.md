@@ -104,6 +104,11 @@ flowchart LR
 | Graceful shutdown on SIGTERM (Kubernetes, systemd) | both `main.rs` |
 | `--check-config` and start-up validation of listener, TLS, cluster, transcription and retention settings | `GatewayConfig::validate` |
 | Distroless non-root images; SBOM, provenance and cosign signatures; native multi-arch builds | `deployments/container`, `images.yml` |
+| Pinned build inputs: every action by commit SHA, base images and the BuildKit builder and SBOM generator by digest, Rust by exact version (`rust-toolchain.toml`) and a dated nightly for fuzzing, cargo tools and helm by version; a guard fails CI when a pin floats, when the Rust version places disagree, or when a manual pin's review date passes; `--online` checks each action SHA against its upstream tag (imposter commits). Bump procedure in `docs/operations.md` | `.github/scripts/check_pins.py`, CI `supply-chain guards` and `supply-chain pins (online)` |
+| Image scanning: both images, amd64 and arm64, built on every pull request with SBOM and provenance attestations checked in a local OCI layout, and scanned by Grype (fails on fixable High or Critical; full report as SARIF, uploaded only from pushes to `main`); pull-request runs hold no write token | CI `container`, `container-sarif`, `.github/scripts/check_oci_attestations.py`, `.github/grype.yaml` |
+| Weekly scan of what operators run: source advisories for the latest release tag and `main`; exact-identity cosign verification, attestation check and Grype per architecture on the release images; Grype on the builder and generator images; upstream check of the action pins | `.github/workflows/security-scan.yml` |
+| npm license allow-list over the whole lockfile, cross-checked against installed packages | `.github/scripts/check_npm_licenses.py`, CI `frontend` |
+| Remediation timelines (Critical 15, High 30, Medium and Low 90 days from disclosure) and an exception standard whose review dates fail CI when passed; Dependabot alerts and security updates enabled | `SECURITY.md`, `.cargo/audit.toml`, `.github/grype.yaml` |
 | Helm: restricted pod security (non-root, read-only root, no capabilities, seccomp), no service-account token, NetworkPolicy (metrics only from monitoring), PDB, values schema, chart-owned security settings | `deployments/helm/radio-platform` |
 | Sandboxed agent unit (dynamic user, no capabilities, strict filesystem, syscall filter) | `deployments/systemd` |
 | Database transport (ADR 0012): TLS to PostgreSQL with rustls + AWS-LC (TLS 1.2 or 1.3); off loopback only `sslmode=verify-full` is accepted (`verify-ca`, `require`, `prefer` and plaintext refused) unless `[database] insecure_transport`, which is off by default and warned; destination decided by `hostaddr` when set; loopback decided lexically; enforced in `--check-config` and before connecting; the connect path accepts only a policy-checked target and re-checks it against sqlx; URL and password never logged or echoed | `platform_storage::pg_transport` (`PgTarget::check`, `CheckedTarget`), `PgStore::connect_target`, `GatewayConfig::check_database_transport` |
@@ -174,9 +179,12 @@ Known limitations:
   certificate; a database CA change needs a gateway restart; the
   `insecure_transport` opt-out exists. The real TLS test runs only in CI
   (passed in CI run 45887704517).
-
-Planned:
-- non-root, read-only containers;
-- SBOMs;
+- Supply chain (POA&M items 8, 9 and 12): the new CI jobs and the weekly
+  scan have not run yet (NOT RUN until the pull request's CI, the first
+  push to `main` and the first scheduled run); signing is exercised only
+  by a release or a dispatch on `main`; the chart does not enforce
+  signature verification (deployer); the branch ruleset and the Actions
+  SHA-pinning setting are planned after merge (`docs/operations.md`,
+  "Repository settings").
 
 No FIPS compliance is claimed.

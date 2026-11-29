@@ -1,3 +1,7 @@
+# Pinned Rust toolchain (SA-15). Keep equal to the Dockerfile's rust base-image
+# tag and ARG RUST_VERSION; .github/scripts/check_pins.py enforces it. Bump
+# procedure: docs/operations.md, "Pinned versions and how to bump them".
 [toolchain]
-channel = "stable"
+channel = "1.100.0"
 components = ["rustfmt", "clippy"]
+profile = "minimal"

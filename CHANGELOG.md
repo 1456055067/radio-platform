@@ -4,6 +4,125 @@ All notable changes are recorded here. The format follows Keep a Changelog.
 
 ## [Unreleased]
 
+Supply-chain hardening of CI, the image build and the vulnerability
+policy (POA&M items 8, 9 and 12). **Operators: nothing changes.** The
+gateway and agent code, configuration keys, REST API, agent wire
+protocol, migrations, audit actions, Helm chart and systemd unit are the
+same, and so are the images apart from their base images, which are now
+pinned by digest. **Not yet proven on GitHub:** the new and changed jobs
+have been checked locally only (guard self-tests, actionlint, the pin
+checks offline and online). Items marked *(not yet run)* are proven only
+after merge.
+
+### Added
+- **Image vulnerability scan in CI.** The `container` job builds the
+  gateway and agent images natively on amd64 and arm64 and scans them
+  with Grype (v0.118.0, from `anchore/scan-action` v7.4.2). It fails on a
+  fixable High or Critical finding. Every finding is kept as SARIF: a
+  workflow artifact on pull requests, and an upload to the Security tab by
+  `container-sarif` on pushes to `main` *(not yet run)*. The same job
+  checks that BuildKit attaches an SBOM and a provenance attestation to
+  both images. It writes them to a local OCI layout and pushes nothing.
+- **Weekly security scan** (`security-scan.yml`, Mondays and on manual
+  dispatch) *(not yet run)*:
+  - `cargo audit`, `cargo deny check advisories` and `npm audit` on the
+    latest release tag and on `main`;
+  - for each architecture of the latest release images: an exact-identity
+    `cosign verify`, a check that the SBOM and provenance are present, and
+    a Grype gate;
+  - Grype on the pinned BuildKit builder and SBOM generator images;
+  - an upstream check of every action pin.
+
+  Any finding fails the run, and its SARIF goes to the Security tab. A red
+  run against the current release can lead to a patch release with
+  refreshed base images.
+- **npm license check (NIST 800-53 CM-10)** in the `frontend` job.
+  `.github/scripts/check_npm_licenses.py` checks every package in
+  `frontend/package-lock.json`, dev packages included, against the
+  `deny.toml` allow-list plus three additions: `0BSD`, `BlueOak-1.0.0`,
+  and `MPL-2.0` for the dev-only `lightningcss*` packages only. It also
+  compares each installed `package.json` with the lockfile.
+- **Supply-chain guards** (`.github/scripts/check_pins.py`, stdlib
+  Python, with self-tests in `test_guards.py`). The `supply-chain guards`
+  job runs offline. It fails CI when any of these happens:
+  - an action is not pinned to a full commit SHA;
+  - a base, builder or SBOM-generator image is not pinned by digest;
+  - a `cargo install` has no version or no `--locked`;
+  - the three Rust version pins disagree;
+  - the Grype gate is weakened or removed;
+  - an advisory or Grype exception, or a manual pin, is past its
+    `# Review-by:` date.
+
+  A separate job, `supply-chain pins (online)`, checks each SHA against
+  its upstream tag. It is advisory and not meant to be a required check.
+- **Remediation timelines** in `SECURITY.md`: Critical 15 days, High 30,
+  Medium and Low 90, counted from public disclosure. Each exception must
+  name the advisory and give a reason, a severity and a review-by date.
+
+### Changed
+- **Contributors: the Rust toolchain is pinned to 1.100.0** in
+  `rust-toolchain.toml` (it was `stable`), the same version the image
+  build uses. Run `rustup toolchain install` in the repository root once.
+  The profile is `minimal`: editors that need `rust-src` or
+  `rust-analyzer` must add those components to 1.100.0 themselves.
+- **Contributors: fuzzing uses a dated nightly**, `nightly-2026-11-14`
+  from `fuzz/rust-toolchain.toml`. Run `rustup toolchain install` and
+  then `cargo fuzz …` from `fuzz/`, without `+nightly`. CI uses
+  cargo-fuzz 0.13.2.
+- **Contributors: expired review dates now fail CI**, including the
+  required `supply-chain guards` check, so an unrelated pull request goes
+  red until the pin is bumped. The first such date is 2027-01-12 (the fuzz
+  nightly). The bump list is in `docs/operations.md`, "Pinned versions
+  and how to bump them".
+- **GitHub Actions are pinned by full commit SHA**, each with a
+  `# vX.Y.Z` comment that Dependabot updates. `actions/checkout` no longer
+  keeps the token in the checkout. CI no longer uses
+  `dtolnay/rust-toolchain`: it installs the toolchain from the toolchain
+  files and checks that `rustc` matches. cargo-audit 0.23.0, cargo-fuzz
+  0.13.2 and helm v4.3.2 are pinned, and helm's download is
+  checksum-verified.
+- **Container base images are pinned by multi-arch index digest**:
+  `node:22-bookworm-slim`, `rust:1.100.0-bookworm` and
+  `distroless/cc-debian13:nonroot`. The `RUST_VERSION` and `NODE_VERSION`
+  build arguments no longer choose the base image, so do not pass them to
+  `docker build`. Dependabot refreshes the digests and does not propose a
+  new Node major. A Dependabot `rust` tag bump fails `supply-chain guards`
+  on purpose: finish it on the same branch by updating
+  `rust-toolchain.toml` and `ARG RUST_VERSION`.
+- **`images.yml`**:
+  - the BuildKit builder and the SBOM generator are pinned by digest
+    (`attests:` replaces `sbom: true`; provenance stays `mode=max`);
+  - it publishes only from a tag or from `main`;
+  - it validates the digests it handles.
+
+  *(Not yet run: the next publishing run is the first proof.)*
+- **CI check names:** `container` is now `container (amd64)` and
+  `container (arm64)`. New checks: `supply-chain guards`,
+  `supply-chain pins (online)` and
+  `container scan to code scanning (amd64|arm64)` (pushes to `main` only).
+- `.cargo/audit.toml`: the RUSTSEC-2026-0459 ignore (lockfile-only
+  `libsqlite3-sys`) now records a reason, a severity (Medium, from
+  GHSA-72w2-rjgg-q729) and the review-by date 2027-01-28.
+
+### Security
+- **Runtime base moved to Debian 13** (`gcr.io/distroless/cc-debian13`,
+  pinned by digest). The first CI image scan found libssl3 3.0.20 in
+  `cc-debian12:nonroot` with one fixable Critical and four fixable High
+  CVEs (fixed in Debian 3.0.22, not yet in a distroless rebuild). The
+  gateway and agent do not link OpenSSL. **The published 0.3.0 images
+  contain that libssl3**; the weekly release scan reports them until a
+  patch release is built on the new base. Binaries are still built on
+  Debian 12 (glibc 2.36) and run on Debian 13 (glibc 2.41).
+- The SBOM generator is pinned to `docker/buildkit-syft-scanner` 1.13.0
+  (taken early under the High/Critical exemption). Three findings in the
+  pinned BuildKit builder v0.35.1, the newest release, have dated
+  exceptions in `.github/grype.yaml` (review by 2026-12-29); the builder
+  runs only in CI.
+- Dependabot alerts and Dependabot security updates are enabled for the
+  repository (2026-11-29). Security updates skip the 14-day cooldown. A
+  release that fixes a High or Critical advisory may also be taken by hand
+  at once, with the advisory and the review recorded in the pull request.
+
 ## [0.3.0] - 2026-11-28
 
 Security logging release: authentication failures and rate-limit refusals

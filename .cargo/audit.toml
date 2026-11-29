@@ -2,13 +2,26 @@
 #
 # Every ignore must name the advisory, explain why it does not affect any
 # built artifact, and have a CI guard that fails if that stops being true.
+# The comment block directly above each id needs a non-empty `# Reason:` line
+# and a `# Review-by: YYYY-MM-DD` line (at most 90 days ahead; at most 30 days
+# for a Critical or High advisory, see SECURITY.md), and records the severity as
+# `# Severity: <rating> (<source>, <date checked>)`. .github/scripts/check_pins.py
+# (rule G2) fails CI when the Reason or Review-by is missing or the date has
+# passed; it does not check the severity.
 
 [advisories]
 ignore = [
-    # RUSTSEC-2026-0459 (libsqlite3-sys / C SQLite). Present in Cargo.lock only
+    # RUSTSEC-2026-0459 (libsqlite3-sys / C SQLite).
+    # Reason: present in Cargo.lock only
     # because sqlx's macro crate declares its optional SQLite driver; the
     # platform enables only the PostgreSQL driver, and
     # `cargo tree -i libsqlite3-sys --workspace --target all -e all` is empty.
     # Guarded by the "lockfile-only advisories are not built" CI step.
+    # A patched libsqlite3-sys (>= 0.39.0) exists, but the crate is not built.
+    # Severity: Medium (GitHub Advisory Database GHSA-72w2-rjgg-q729 /
+    # CVE-2026-119375: severity "medium", CVSS v3.1 5.5, CVSS v4 6.8; checked
+    # 2026-11-29). Disclosed 2026-10-30, so the 90-day Medium window ends
+    # 2027-01-28; re-review at most every 90 days (SECURITY.md).
+    # Review-by: 2027-01-28
     "RUSTSEC-2026-0459",
 ]

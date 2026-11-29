@@ -220,7 +220,10 @@ for an `agent` you know; correlate `rate_limited_principal` by `subject`.
   pod security, NetworkPolicy, PodDisruptionBudget). Images are built by
   `deployments/container/Dockerfile` (distroless, non-root) for amd64 and
   arm64, with SBOM and provenance, and signed with cosign
-  (`.github/workflows/images.yml`).
+  (`.github/workflows/images.yml`). Verify the signature with the exact
+  signer identity and deploy by digest (`docs/deployment.md`, "Production
+  packaging"); pinned build inputs are listed under
+  [Pinned versions and how to bump them](#pinned-versions-and-how-to-bump-them).
 - **Agents:** `deployments/systemd/radio-agent.service` (sandboxed,
   dynamic user, state in `/var/lib/radio-agent`) or the `agent` image.
 - Validate configuration before rollout: `api-gateway --check-config
@@ -314,3 +317,251 @@ measured.
 See `docs/benchmarks.md` for single-core figures of the hot paths. Size
 PostgreSQL for the event and transmission rates of your fleet; set
 retention limits so tables stay bounded.
+
+## Pinned versions and how to bump them
+
+Everything that feeds a shipped image or a security verdict is pinned to
+an exact version or digest (NIST 800-53 SR-4, SA-15).
+`.github/scripts/check_pins.py` fails CI when a pin floats, when the three
+Rust version places disagree, or when a review date has passed. Run it
+locally before pushing a bump:
+
+```bash
+python3 -I .github/scripts/check_pins.py .
+# also check every action SHA against its upstream tag (needs the GitHub API):
+GITHUB_TOKEN=$(gh auth token) python3 -I .github/scripts/check_pins.py . --online
+# see what will expire by a given date:
+python3 -I .github/scripts/check_pins.py . --today 2027-01-13
+```
+
+New versions must be at least 14 days old (the project's age rule and the
+Dependabot cooldown), except a release that fixes a High or Critical
+advisory (`SECURITY.md`, "Remediation timelines").
+
+### What is pinned, and who updates it
+
+| Pin | Value on 2026-11-29 | Where | Updated by | Guard (`check_pins.py`) |
+|---|---|---|---|---|
+| Rust stable | `1.100.0` | `rust-toolchain.toml` `channel`; Dockerfile `FROM docker.io/library/rust:1.100.0-bookworm@sha256:…` and `ARG RUST_VERSION=1.100.0` (build stage) | By hand (three places at once) | T1, T2 |
+| Fuzz nightly | `nightly-2026-11-14` | `fuzz/rust-toolchain.toml` `channel` | By hand | T3, M1 |
+| Base images (`node`, `rust`, `distroless/cc-debian13`) | `tag@sha256:<index digest>` | `deployments/container/Dockerfile` (every `FROM`) | Dependabot (`docker`, weekly, 14-day cooldown); the `rust` tag also needs the Rust stable bump | T2 |
+| Node major | `22` | Dockerfile `node:22-bookworm-slim`, every `node-version: 22` in the workflows, `frontend/package.json` `engines` | By hand (Dependabot ignores node majors) | T2 (Dockerfile against the workflows) |
+| GitHub Actions | `owner/repo@<40-hex commit> # vX.Y.Z` | every `uses:` in `.github/workflows/*.yml` | Dependabot (`github-actions`, weekly, 14-day cooldown) updates the SHA and the comment together | P1; `--online` |
+| BuildKit builder | `moby/buildkit:buildx-stable-1@sha256:baf6138e…0b4c` | `ci.yml` `container` (`driver-opts`); `images.yml` `build` and `merge` (`driver-opts`); `security-scan.yml` `tools` | By hand | P4, M1 |
+| SBOM generator | `docker/buildkit-syft-scanner:1.13.0@sha256:a1903793…c430` | `ci.yml` `container` (`SBOM_GENERATOR`); `images.yml` `attests:`; `security-scan.yml` `tools` | By hand | P4, M1 |
+| cargo-audit | `0.23.0` | `ci.yml` `audit`; `security-scan.yml` `source` | By hand | P2, M1 |
+| cargo-fuzz | `0.13.2` | `ci.yml` `fuzz-smoke`; `fuzz-nightly.yml` | By hand | P2, M1 |
+| helm | `v4.3.2` (`checksum-policy: required`) | `ci.yml` `helm` (`azure/setup-helm` `version:`) | By hand | M1 |
+
+Not pinned (residuals, POA&M item 8 in `docs/nist-800-53-controls.md`):
+the CI test service `postgres:18-alpine` (tag only), the Node 22 patch
+release that `setup-node` installs, the Playwright browser download, and
+the cargo-deny binary that `cargo-deny-action` downloads. Each is marked
+`# POAM:` in the workflow.
+
+### Review-by dates
+
+Every pin that Dependabot cannot update, except Rust stable, carries a
+`# Review-by: YYYY-MM-DD` comment on its line or in the comment block
+directly above it (rule **M1**). The date must not have passed and must be
+at most 90 days ahead. Exceptions follow the same rule: **G1** for
+`.github/grype.yaml` and **G2** for `.cargo/audit.toml` and `deny.toml`,
+which also need a non-empty `# Reason:` (`SECURITY.md`, "Remediation
+timelines").
+
+A passed date fails the required `supply-chain guards` job on every pull
+request and the weekly `pins` job. At a review, either bump the pin (below)
+or confirm that the current one is still the right choice, then set a new
+date at most 90 days ahead. Keep the dates staggered so that they do not
+all expire on the same day. The next dates are: fuzz nightly 2027-01-12;
+RUSTSEC-2026-0459 2027-01-28; builder and SBOM generator 2027-02-09;
+cargo-audit and cargo-fuzz 2027-02-16; helm 2027-02-23.
+
+Rust stable has no review date: Dependabot's `docker` update that proposes
+a newer `rust:<version>-bookworm` tag fails `supply-chain guards` on
+purpose, and is the prompt to bump. (Expected from the Dependabot
+configuration; unverified until its first run after merge. Until then,
+check the Rust release notes by hand.)
+
+### Bump procedures
+
+**Rust stable** (also when a Dependabot `rust` tag pull request fails the
+guards; finish it on the same branch):
+
+1. Pick a release at least 14 days old whose manifest exists
+   (`https://static.rust-lang.org/dist/channel-rust-<version>.toml`).
+2. Change, together: `rust-toolchain.toml` `channel`; the Dockerfile
+   `FROM docker.io/library/rust:<version>-bookworm@sha256:<index digest>`
+   (resolve the digest as below); `ARG RUST_VERSION=<version>`.
+3. Run `rustup toolchain install` in the repository root, then the
+   `AGENTS.md` quality gates and `check_pins.py`.
+4. Open a pull request. The CI `check` job asserts on both architectures
+   that `rustc --version` is the pinned version.
+
+**Fuzz nightly:** pick a date at least 14 days old whose manifest exists
+(`https://static.rust-lang.org/dist/<YYYY-MM-DD>/channel-rust-nightly.toml`,
+with `rustc` for x86_64 Linux). Change `fuzz/rust-toolchain.toml`
+`channel = "nightly-<date>"` and its `Review-by`. Run
+`(cd fuzz && rustup toolchain install && cargo fuzz build)` and one 60 s
+`cargo fuzz run <target>`. The CI `fuzz-smoke` job proves it on the pull
+request. Bump it with Rust stable, or when a dependency needs a newer
+nightly.
+
+**Base images:** Dependabot refreshes the digests (and tags within the
+major) weekly; review its pull request like any other, and the CI
+`container` jobs build and scan the result. To bump by hand, resolve the
+**index** (multi-arch) digest of the tag, never a per-platform manifest,
+and replace `tag@sha256:…` in the `FROM` line. Changing the Node major
+means the Dockerfile tag, every `node-version:` and `engines` together.
+
+**Actions:** Dependabot updates them. By hand: resolve the tag to its
+commit (dereference an annotated tag), write
+`owner/repo@<commit> # vX.Y.Z` with the exact tag in the comment, and run
+`check_pins.py --online`.
+
+**BuildKit builder and SBOM generator:** resolve the index digest of the
+tag and change every occurrence at once (`ci.yml` `container`, both
+`images.yml` jobs, `security-scan.yml` `tools`; rule P4 fails if they
+differ), with a new `Review-by`. The CI `container` jobs prove that the
+builder starts and that the attestations are produced. The `images.yml`
+change is exercised only by the next release or a `workflow_dispatch` on
+`main`. The weekly `tools` job scans the new digests.
+
+**cargo-audit, cargo-fuzz:** choose a crates.io version at least 14 days
+old and not yanked; change `--version` at every site listed in the table
+and the `Review-by` above each `cargo install`.
+
+**helm:** choose a release at least 14 days old; change `version:` and its
+`Review-by` in the `ci.yml` `helm` job. Keep `checksum-policy: required`.
+
+### Getting a digest or a commit SHA
+
+Index digest of an image tag, from the registry API (Docker Hub needs an
+anonymous token; gcr.io does not):
+
+```bash
+accept='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+repo=library/node; tag=22-bookworm-slim
+tok=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull" | jq -r .token)
+curl -fsSI -H "Authorization: Bearer $tok" -H "$accept" \
+  "https://registry-1.docker.io/v2/$repo/manifests/$tag" | grep -i docker-content-digest
+curl -fsSI -H "$accept" \
+  https://gcr.io/v2/distroless/cc-debian13/manifests/nonroot | grep -i docker-content-digest
+```
+
+With Docker installed, `docker buildx imagetools inspect <image>:<tag>`
+prints the index digest and its platforms; check that `linux/amd64` and
+`linux/arm64` are listed.
+
+Commit of an action tag:
+
+```bash
+gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq '.object.type + " " + .object.sha'
+# "tag <sha>" means an annotated tag: dereference it to the commit
+gh api repos/Swatinem/rust-cache/git/tags/<sha> --jq '.object.type + " " + .object.sha'
+```
+
+### Repository settings
+
+Applied (checked on 2026-11-29):
+
+- **Dependabot alerts:** enabled
+  (`gh api repos/1456055067/radio-platform/vulnerability-alerts` returns
+  HTTP 204).
+- **Dependabot security updates:** enabled
+  (`gh api repos/1456055067/radio-platform/automated-security-fixes`
+  returns `{"enabled":true,"paused":false}`). Security-update pull requests
+  skip the 14-day cooldown.
+- **Default workflow token:** read-only
+  (`gh api repos/1456055067/radio-platform/actions/permissions/workflow`
+  returns `default_workflow_permissions: read`).
+
+**Planned, to apply after the supply-chain change merges** (the new check
+names do not exist on `main` before it). Not applied on 2026-11-29:
+`gh api repos/1456055067/radio-platform/rulesets` returns `[]`, and
+`…/actions/permissions` returns `allowed_actions: all`,
+`sha_pinning_required: false`.
+
+- **Ruleset on `main`** (the default branch), with no bypass list:
+  - require a pull request before merging, with **0** required approvals
+    (there is one collaborator, so a required review would block every
+    merge);
+  - require these status checks to pass (the job names in
+    `.github/workflows/ci.yml`):
+    `check (ubuntu-24.04)`, `check (ubuntu-24.04-arm)`, `frontend`,
+    `browser e2e (Playwright)`, `postgres`, `audit`,
+    `supply chain (cargo-deny)`, `helm`, `container (amd64)`,
+    `container (arm64)`, `fuzz-smoke`, `supply-chain guards`;
+  - **not** required: `supply-chain pins (online)` (it depends on the
+    GitHub API and must not block a security fix),
+    `container scan to code scanning (…)` (runs on pushes to `main` only),
+    and the path-filtered `docs` and `security-scan` workflows;
+  - block force pushes and deletion of `main`.
+- **Actions permissions:** allow only selected actions, from the owners
+  `actions`, `docker`, `github`, `anchore`, `sigstore`, `azure`,
+  `EmbarkStudios` and `Swatinem`; and require actions to be pinned to a
+  full-length commit SHA. `check_pins.py` stays: it also checks the
+  `# vX.Y.Z` comments, digests and toolchains, and `--online` checks that
+  each SHA is the tag's commit, which the setting does not.
+
+After applying them, record the date and the `gh api` results here and in
+the SA-10 row of `docs/nist-800-53-controls.md`.
+
+### Merge rules
+
+- A red required check is fixed in the same pull request, including a pull
+  request that carries a security fix (for example an expired Review-by
+  date found while fixing an advisory). Required checks are never waived,
+  and the ruleset has no bypass.
+- Do not merge with a red `supply-chain pins (online)` unless the cause is
+  shown to be a GitHub API outage or rate limit, and that is recorded in
+  the pull request. A SHA that does not match its tag, or a tag that is not
+  found upstream, can mean an imposter commit or a moved tag: investigate
+  it before merging.
+- A Dependabot pull request that bumps the `rust` base-image tag is
+  finished on its own branch with the Rust stable bump above.
+
+### Code scanning (SARIF) categories
+
+| Category | Uploaded by | When |
+|---|---|---|
+| `grype-ci-gateway-amd64`, `grype-ci-gateway-arm64`, `grype-ci-agent-amd64`, `grype-ci-agent-arm64` | `ci.yml` `container-sarif` (from the `grype-ci-sarif-<arch>` artifact of `container`) | Pushes to `main` only |
+| `grype-release-radio-gateway-amd64`, `grype-release-radio-gateway-arm64`, `grype-release-radio-agent-amd64`, `grype-release-radio-agent-arm64` | `security-scan.yml` `sarif` (from the `grype-release-<image>-<arch>` artifacts of `images`) | Schedule and dispatch, never pull requests |
+
+Pull-request runs keep the SARIF as a workflow artifact for 7 days and do
+not upload it (they hold no write token). The `tools` job (builder and
+SBOM generator) uploads no SARIF; its findings are in the job log. An
+exception in `.github/grype.yaml` is absent from SARIF; every CI and
+weekly run lists the active exceptions in its job summary. No SARIF has
+been uploaded yet (NOT RUN until the first push to `main` and the first
+scheduled or dispatched scan).
+
+### Weekly security scan
+
+`.github/workflows/security-scan.yml` runs every Monday at 05:23 UTC
+(cron `23 5 * * 1`), on manual dispatch (Actions → security-scan → Run
+workflow, or `gh workflow run security-scan.yml --ref main`), and on pull
+requests that change the workflow, `.github/grype.yaml` or
+`.github/scripts/check_pins.py`. Its jobs:
+
+- `release`: finds the release GitHub marks "Latest";
+- `source`: `cargo audit`, `cargo deny check advisories` and `npm audit`
+  for that tag and for `main`;
+- `images`: for each release image and architecture, checks the cosign
+  signature with the exact signer identity, the SBOM and provenance
+  attestations, and runs Grype by platform digest;
+- `tools`: a Grype gate on the pinned BuildKit builder and SBOM generator;
+- `sarif`: uploads the `images` SARIF (not on pull requests);
+- `pins`: `check_pins.py --online`, including the review dates.
+
+**Where failures show:** any finding fails its job and so the run, which
+is shown on the Actions tab and in the workflow's status. For the
+scheduled run, GitHub notifies the user who last changed the cron (through
+that user's notification settings); nothing else is alerted and no issue
+is opened. Grype findings from the `images` job also appear as code
+scanning alerts; source advisories and `tools` findings appear only in the
+failed job's log. GitHub disables a scheduled workflow after 60 days
+without repository activity; re-enable it with
+`gh workflow enable security-scan.yml`. The workflow has not run yet
+(NOT RUN until the pull request's path-filtered run and the first
+schedule or dispatch after merge).
