@@ -46,7 +46,7 @@ sqlx.workspace = true
 media-gateway.workspace = true
 scanner-recorder.workspace = true
 scanner-transcription.workspace = true
-str0m = { version = "=0.25.0", default-features = false, features = ["aws-lc-rs"] }
+str0m = { version = "=0.26.0", default-features = false, features = ["aws-lc-rs"] }
 
 [lints]
 workspace = true
